@@ -49,6 +49,60 @@ function slugify(value: string): string {
     .slice(0, 64);
 }
 
+export function inferGpuArch(
+  vendor: GpuVendor,
+  gpuArch: string | null | undefined,
+  computeCapability: string | null | undefined,
+): string | null {
+  const explicit = gpuArch?.trim();
+  if (explicit) {
+    return explicit;
+  }
+  if (vendor !== "nvidia" || !computeCapability) {
+    return null;
+  }
+  const parts = computeCapability.trim().split(".");
+  if (parts.length < 2) {
+    return null;
+  }
+  const major = Number.parseInt(parts[0] ?? "", 10);
+  const minor = Number.parseInt(parts[1] ?? "", 10);
+  if (!Number.isInteger(major) || !Number.isInteger(minor)) {
+    return null;
+  }
+  if (major === 5) {
+    return "maxwell";
+  }
+  if (major === 6) {
+    return "pascal";
+  }
+  if (major === 7) {
+    if (minor === 0 || minor === 2) {
+      return "volta";
+    }
+    if (minor === 5) {
+      return "turing";
+    }
+    return null;
+  }
+  if (major === 8) {
+    if (minor === 0 || minor === 6 || minor === 7) {
+      return "ampere";
+    }
+    if (minor === 9) {
+      return "ada";
+    }
+    return null;
+  }
+  if (major === 9) {
+    return "hopper";
+  }
+  if (major >= 10) {
+    return "blackwell";
+  }
+  return null;
+}
+
 export function normalizeGpu(
   vendor: GpuVendor,
   rawName: string,

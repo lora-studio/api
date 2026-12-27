@@ -34,14 +34,20 @@ lora-studio/website (Next.js on Vercel) ────┘
 
 ## Endpoints
 
-| Method & Path                         | Purpose                                                                                                                   | Cache         |
-| :------------------------------------ | :------------------------------------------------------------------------------------------------------------------------ | :------------ |
-| `GET /`                               | Service metadata and endpoint directory                                                                                   | —             |
-| `GET /api/v1/health`                  | Worker + D1 connectivity check                                                                                            | —             |
-| `POST /api/v1/reports`                | Submit an anonymous `HardwareReportV1` payload (max 4 KB, rate-limited)                                                   | —             |
-| `GET /api/v1/matrix`                  | Aggregated compatibility matrix (filters: `vendor`, `os`, `engine`, `modality`, `vram_tier`, `model_id`, `verified_only`) | `max-age=300` |
-| `GET /api/v1/models/:modelId/reports` | Paginated recent reports for a model (filters: `gpu_slug`, `os_family`, `outcome`, `limit`, `offset`)                     | `max-age=300` |
-| `GET /api/v1/stats`                   | Ecosystem summary counts broken down by vendor and OS                                                                     | `max-age=600` |
+| Method & Path                            | Purpose                                                                                                                                                                    | Cache         |
+| :--------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------ |
+| `GET /`                                  | Service metadata and endpoint directory                                                                                                                                    | —             |
+| `GET /api/v1/health`                     | Worker + D1 connectivity check                                                                                                                                             | —             |
+| `POST /api/v1/reports`                   | Submit an anonymous `HardwareReportV1` payload (max 4 KB, rate-limited)                                                                                                    | —             |
+| `GET /api/v1/matrix`                     | Aggregated compatibility matrix (filters: `vendor`, `os`, `engine`, `modality`, `vram_tier`, `model_id`, `verified_only`)                                                  | `max-age=300` |
+| `GET /api/v1/models/:modelId/reports`    | Paginated recent reports for a model (filters: `gpu_slug`, `os_family`, `outcome`, `limit`, `offset`)                                                                      | `max-age=300` |
+| `GET /api/v1/stats`                      | Ecosystem summary counts broken down by vendor and OS                                                                                                                      | `max-age=600` |
+| `GET /api/v1/admin/reports`              | Maintainer-only report listing (`X-Maintainer-Token`, filters: `model_id`, `gpu_slug`, `gpu_vendor`, `os_family`, `engine`, `outcome`, `verified`, `q`, `limit`, `offset`) | `no-store`    |
+| `GET /api/v1/admin/reports/:id`          | Maintainer-only full report inspection                                                                                                                                     | `no-store`    |
+| `PATCH /api/v1/admin/reports/:id`        | Maintainer-only toggle `verified` flag and recompute matrix cell                                                                                                           | `no-store`    |
+| `DELETE /api/v1/admin/reports/:id`       | Maintainer-only delete report and recompute (or remove empty) matrix cell                                                                                                  | `no-store`    |
+| `POST /api/v1/admin/reports/bulk-delete` | Maintainer-only delete up to 100 reports by `ids` and recompute affected cells                                                                                             | `no-store`    |
+| `POST /api/v1/admin/recompute`           | Maintainer-only full rebuild of `matrix_aggregates` from `reports`                                                                                                         | `no-store`    |
 
 ## Privacy Guarantees
 

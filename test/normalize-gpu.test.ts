@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { normalizeGpu } from "../src/lib/normalize-gpu.ts";
+import { inferGpuArch, normalizeGpu } from "../src/lib/normalize-gpu.ts";
 
 describe("normalizeGpu", () => {
   it("normalizes desktop NVIDIA RTX GPUs", () => {
@@ -68,5 +68,32 @@ describe("normalizeGpu", () => {
       gpuDisplay: "CPU Only",
       vramTier: "cpu",
     });
+  });
+});
+
+describe("inferGpuArch", () => {
+  it("preserves explicit gpu_arch when provided", () => {
+    expect(inferGpuArch("nvidia", "custom-arch", "8.6")).toBe("custom-arch");
+    expect(inferGpuArch("amd", "gfx1100", null)).toBe("gfx1100");
+  });
+
+  it("infers NVIDIA architecture from CUDA compute capability", () => {
+    expect(inferGpuArch("nvidia", null, "5.2")).toBe("maxwell");
+    expect(inferGpuArch("nvidia", null, "6.1")).toBe("pascal");
+    expect(inferGpuArch("nvidia", null, "7.0")).toBe("volta");
+    expect(inferGpuArch("nvidia", null, "7.5")).toBe("turing");
+    expect(inferGpuArch("nvidia", null, "8.0")).toBe("ampere");
+    expect(inferGpuArch("nvidia", null, "8.6")).toBe("ampere");
+    expect(inferGpuArch("nvidia", null, "8.9")).toBe("ada");
+    expect(inferGpuArch("nvidia", null, "9.0")).toBe("hopper");
+    expect(inferGpuArch("nvidia", null, "10.0")).toBe("blackwell");
+    expect(inferGpuArch("nvidia", null, "12.0")).toBe("blackwell");
+    expect(inferGpuArch("nvidia", null, "12.1")).toBe("blackwell");
+  });
+
+  it("returns null for non-NVIDIA or invalid compute capability", () => {
+    expect(inferGpuArch("amd", null, "8.6")).toBeNull();
+    expect(inferGpuArch("nvidia", null, null)).toBeNull();
+    expect(inferGpuArch("nvidia", null, "bad")).toBeNull();
   });
 });
