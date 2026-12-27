@@ -8,7 +8,9 @@ pre-commit:
 
     - name: oxfmt
       glob: "*.{js,mjs,cjs,ts,mts,cts,json,jsonc,md,yml,yaml}"
-      run: pnpm exec vp fmt {staged_files}
+      exclude:
+        - "pnpm-lock.yaml"
+      run: pnpm exec vp fmt --no-error-on-unmatched-pattern {staged_files}
       stage_fixed: true
 
 commit-msg:
