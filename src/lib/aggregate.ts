@@ -111,6 +111,17 @@ export async function recomputeMatrixCell(db: D1Database, key: CellKey): Promise
     .first<AggregateStatsRow>();
 
   if (!stats || stats.total_runs === 0) {
+    await db
+      .prepare(
+        `DELETE FROM matrix_aggregates
+        WHERE model_id = ?1
+          AND gpu_slug = ?2
+          AND os_family = ?3
+          AND accel_backend = ?4
+          AND engine = ?5`,
+      )
+      .bind(key.modelId, key.gpuSlug, key.osFamily, key.accelBackend, key.engine)
+      .run();
     return;
   }
 
@@ -191,4 +202,32 @@ export async function recomputeMatrixCell(db: D1Database, key: CellKey): Promise
       stats.last_reported_at,
     )
     .run();
+}
+
+export async function recomputeAllMatrixCells(db: D1Database): Promise<number> {
+  await db.prepare("DELETE FROM matrix_aggregates").run();
+  const cells = await db
+    .prepare(
+      `SELECT DISTINCT model_id, gpu_slug, os_family, accel_backend, engine
+      FROM reports`,
+    )
+    .all<{
+      model_id: string;
+      gpu_slug: string;
+      os_family: OsFamily;
+      accel_backend: AccelBackend;
+      engine: Engine;
+    }>();
+
+  for (const row of cells.results) {
+    await recomputeMatrixCell(db, {
+      modelId: row.model_id,
+      gpuSlug: row.gpu_slug,
+      osFamily: row.os_family,
+      accelBackend: row.accel_backend,
+      engine: row.engine,
+    });
+  }
+
+  return cells.results.length;
 }

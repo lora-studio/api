@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { recomputeMatrixCell } from "../lib/aggregate.ts";
 import { isMaintainerRequest } from "../lib/auth.ts";
-import { normalizeGpu } from "../lib/normalize-gpu.ts";
+import { inferGpuArch, normalizeGpu } from "../lib/normalize-gpu.ts";
 import { getKnownModelIds, RegistryUnavailableError } from "../lib/registry.ts";
 import { hardwareReportV1Schema } from "../schema/report.ts";
 
@@ -75,6 +75,11 @@ reportsRoute.post(
       report.hardware.gpu_vendor,
       report.hardware.gpu_name_raw,
       report.hardware.vram_total_mb,
+    );
+    const gpuArch = inferGpuArch(
+      report.hardware.gpu_vendor,
+      report.hardware.gpu_arch,
+      report.hardware.compute_capability,
     );
 
     const id = crypto.randomUUID();
@@ -156,7 +161,7 @@ reportsRoute.post(
         report.hardware.gpu_count,
         vramTier,
         report.hardware.vram_total_mb,
-        report.hardware.gpu_arch ?? null,
+        gpuArch,
         report.hardware.compute_capability ?? null,
         report.hardware.supports_bf16 ? 1 : 0,
         report.hardware.supports_fp8 ? 1 : 0,

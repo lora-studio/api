@@ -296,5 +296,164 @@ describe("lora-studio-api", () => {
       },
     );
     expect(disallowedRes.headers.get("Access-Control-Allow-Origin")).toBeNull();
+
+    const preflightRes = await exports.default.fetch(
+      "https://lora-studio-api.example/api/v1/admin/reports/123",
+      {
+        method: "OPTIONS",
+        headers: {
+          Origin: "https://lora-studio.rodio.sh",
+          "Access-Control-Request-Method": "PATCH",
+          "Access-Control-Request-Headers": "Content-Type, X-Maintainer-Token",
+        },
+      },
+    );
+    expect(preflightRes.status).toBe(204);
+    expect(preflightRes.headers.get("Access-Control-Allow-Methods")).toContain("PATCH");
+    expect(preflightRes.headers.get("Access-Control-Allow-Methods")).toContain("DELETE");
+  });
+
+  it("auto-fills NVIDIA gpu_arch from compute_capability when null", async () => {
+    const res = await postReport(
+      makeReport({
+        dedupe_key: "f".repeat(64),
+        hardware: {
+          gpu_vendor: "nvidia",
+          gpu_name_raw: "NVIDIA GeForce RTX 3070",
+          gpu_count: 1,
+          vram_total_mb: 8192,
+          gpu_arch: null,
+          compute_capability: "8.6",
+          supports_bf16: true,
+          supports_fp8: false,
+          ram_total_gb: 16,
+          cpu_arch: "x86_64",
+        },
+      }),
+    );
+    expect(res.status).toBe(201);
+    const created = await res.json<{ id: string }>();
+
+    const adminRes = await exports.default.fetch(
+      `https://lora-studio-api.example/api/v1/admin/reports/${created.id}`,
+      {
+        headers: { "X-Maintainer-Token": env.MAINTAINER_TOKEN ?? "test-token" },
+      },
+    );
+    expect(adminRes.status).toBe(200);
+    expect(adminRes.headers.get("Cache-Control")).toBe("no-store");
+    const report = await adminRes.json<{ gpu_arch: string | null }>();
+    expect(report.gpu_arch).toBe("ampere");
+  });
+
+  it("protects admin endpoints and supports list, verify, delete, bulk-delete, and recompute", async () => {
+    const token = env.MAINTAINER_TOKEN ?? "test-token";
+
+    // Unauthorized without or with wrong token
+    const unauthRes = await exports.default.fetch(
+      "https://lora-studio-api.example/api/v1/admin/reports",
+    );
+    expect(unauthRes.status).toBe(401);
+    expect(unauthRes.headers.get("Cache-Control")).toBe("no-store");
+
+    const wrongTokenRes = await exports.default.fetch(
+      "https://lora-studio-api.example/api/v1/admin/reports",
+      { headers: { "X-Maintainer-Token": "wrong-token" } },
+    );
+    expect(wrongTokenRes.status).toBe(401);
+
+    // Seed 3 reports across 2 cells
+    const r1 = await (
+      await postReport(makeReport({ dedupe_key: "1".repeat(64), model_id: "sdxl" }))
+    ).json<{ id: string }>();
+    const r2 = await (
+      await postReport(
+        makeReport({
+          dedupe_key: "2".repeat(64),
+          model_id: "sdxl",
+          result: {
+            outcome: "failed",
+            failure_code: "cuda_oom",
+            steps_completed: 5,
+            steps_total: 500,
+          },
+        }),
+      )
+    ).json<{ id: string }>();
+    const r3 = await (
+      await postReport(makeReport({ dedupe_key: "3".repeat(64), model_id: "flux-dev" }))
+    ).json<{ id: string }>();
+
+    // List + filter + search
+    const listRes = await exports.default.fetch(
+      "https://lora-studio-api.example/api/v1/admin/reports?model_id=sdxl&q=cuda_oom",
+      { headers: { "X-Maintainer-Token": token } },
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = await listRes.json<{ total: number; reports: Array<{ id: string }> }>();
+    expect(listJson.total).toBe(1);
+    expect(listJson.reports[0]?.id).toBe(r2.id);
+
+    // Toggle verified on r1 and confirm matrix flips to verified
+    const patchRes = await exports.default.fetch(
+      `https://lora-studio-api.example/api/v1/admin/reports/${r1.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-Maintainer-Token": token },
+        body: JSON.stringify({ verified: true }),
+      },
+    );
+    expect(patchRes.status).toBe(200);
+
+    const matrixAfterVerify = await (
+      await exports.default.fetch("https://lora-studio-api.example/api/v1/matrix?model_id=sdxl")
+    ).json<{ cells: Array<{ status: string }> }>();
+    expect(matrixAfterVerify.cells[0]?.status).toBe("verified");
+
+    // Delete last report in flux-dev cell -> aggregate row is removed
+    const delRes = await exports.default.fetch(
+      `https://lora-studio-api.example/api/v1/admin/reports/${r3.id}`,
+      { method: "DELETE", headers: { "X-Maintainer-Token": token } },
+    );
+    expect(delRes.status).toBe(200);
+    const matrixFlux = await (
+      await exports.default.fetch("https://lora-studio-api.example/api/v1/matrix?model_id=flux-dev")
+    ).json<{ count: number }>();
+    expect(matrixFlux.count).toBe(0);
+
+    // 404 on deleting missing report
+    const delMissing = await exports.default.fetch(
+      `https://lora-studio-api.example/api/v1/admin/reports/${r3.id}`,
+      { method: "DELETE", headers: { "X-Maintainer-Token": token } },
+    );
+    expect(delMissing.status).toBe(404);
+
+    // Recompute rebuilds remaining cell cleanly
+    const recomputeRes = await exports.default.fetch(
+      "https://lora-studio-api.example/api/v1/admin/recompute",
+      { method: "POST", headers: { "X-Maintainer-Token": token } },
+    );
+    expect(recomputeRes.status).toBe(200);
+    const recomputeJson = await recomputeRes.json<{ recomputed_cells: number }>();
+    expect(recomputeJson.recomputed_cells).toBe(1);
+
+    // Bulk delete remaining reports -> matrix empty
+    const bulkRes = await exports.default.fetch(
+      "https://lora-studio-api.example/api/v1/admin/reports/bulk-delete",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Maintainer-Token": token },
+        body: JSON.stringify({ ids: [r1.id, r2.id] }),
+      },
+    );
+    expect(bulkRes.status).toBe(200);
+    const bulkJson = await bulkRes.json<{ deleted_count: number; recomputed_cells: number }>();
+    expect(bulkJson.deleted_count).toBe(2);
+    expect(bulkJson.recomputed_cells).toBe(1);
+
+    const matrixEmpty = await (
+      await exports.default.fetch("https://lora-studio-api.example/api/v1/matrix")
+    ).json<{ count: number }>();
+    expect(matrixEmpty.count).toBe(0);
   });
 });

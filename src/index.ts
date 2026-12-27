@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { adminRoute } from "./routes/admin.ts";
 import { healthRoute } from "./routes/health.ts";
 import { matrixRoute } from "./routes/matrix.ts";
 import { modelReportsRoute } from "./routes/model-reports.ts";
@@ -24,7 +25,7 @@ app.use(
         .filter(Boolean);
       return allowed.includes(origin) ? origin : "";
     },
-    allowMethods: ["GET", "POST", "OPTIONS"],
+    allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: ["Content-Type", "X-Maintainer-Token"],
     maxAge: 86_400,
   }),
@@ -50,6 +51,7 @@ app.route("/api/v1", reportsRoute);
 app.route("/api/v1", matrixRoute);
 app.route("/api/v1", modelReportsRoute);
 app.route("/api/v1", statsRoute);
+app.route("/api/v1/admin", adminRoute);
 
 app.notFound((c) => c.json({ error: "Not found" }, 404));
 
