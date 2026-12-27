@@ -13,7 +13,10 @@ export default defineConfig({
       issues: { enabled: true },
     },
     env: {
-      DB: bindings.d1({ name: "lora-studio-api" }),
+      DB: bindings.d1({
+        id: "a645d676-7e4e-4dca-bbd4-b5fab64a4b52",
+        name: "lora-studio-api",
+      }),
       REPORTS_RATE_LIMITER: bindings.rateLimit({
         namespace: "1001",
         simple: { limit: 20, period: 60 },
