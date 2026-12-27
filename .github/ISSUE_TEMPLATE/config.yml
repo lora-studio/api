@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: LoRA Studio App Issues
+    url: https://github.com/lora-studio/lora-studio/issues
+    about: Bugs or feature requests for the desktop/headless app.
+  - name: LoRA Studio Model Registry
+    url: https://github.com/lora-studio/registry/issues
+    about: Requests to add or update base models and presets.

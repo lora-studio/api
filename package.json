@@ -1,0 +1,57 @@
+{
+  "name": "lora-studio-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hardware compatibility telemetry and matrix API for LoRA Studio (Cloudflare Workers, Hono, D1).",
+  "keywords": [
+    "cloudflare-workers",
+    "d1",
+    "hono",
+    "lora-studio",
+    "telemetry"
+  ],
+  "license": "MIT",
+  "author": "Nikita Rodionov <hey@rodio.sh>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lora-studio/api.git"
+  },
+  "type": "module",
+  "scripts": {
+    "prepare": "lefthook install",
+    "dev": "cf dev",
+    "build": "cf build",
+    "deploy": "cf deploy",
+    "types": "cf workers types",
+    "db:migrate:local": "cf d1 migrations apply lora-studio-api --local",
+    "db:migrate:remote": "cf d1 migrations apply lora-studio-api",
+    "lint": "vp lint",
+    "lint:fix": "vp lint --fix",
+    "fmt": "vp fmt",
+    "fmt:check": "vp fmt --check",
+    "typecheck": "cf workers types && vp check --no-fmt --no-lint",
+    "test": "vp test --run",
+    "test:watch": "vp test",
+    "check": "cf workers types && vp check && vp test --run"
+  },
+  "dependencies": {
+    "hono": "^5.0.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "0.3.0",
+    "@cloudflare/vite-plugin": "^2.0.0",
+    "@cloudflare/vitest-plugin": "^1.8.3",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "cf": "^1.4.0",
+    "lefthook": "^2.3.3",
+    "typescript": "^7.0.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "vite-plus": "1.10.0",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": "^22.19.0 || ^24.11.0 || >=26.0.0"
+  }
+}
