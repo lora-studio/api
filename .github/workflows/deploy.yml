@@ -56,4 +56,15 @@ jobs:
 
       - name: Deploy Worker
         if: steps.creds.outputs.configured == 'true'
-        run: pnpm run deploy
+        env:
+          MAINTAINER_TOKEN: ${{ secrets.MAINTAINER_TOKEN }}
+        run: |
+          if [ -n "$MAINTAINER_TOKEN" ]; then
+            SECRETS_FILE="$RUNNER_TEMP/cf-secrets.json"
+            trap 'rm -f "$SECRETS_FILE"' EXIT
+            node -e 'process.stdout.write(JSON.stringify({ MAINTAINER_TOKEN: process.env.MAINTAINER_TOKEN }))' > "$SECRETS_FILE"
+            chmod 600 "$SECRETS_FILE"
+            pnpm exec cf deploy --secrets-file "$SECRETS_FILE"
+          else
+            pnpm run deploy
+          fi
