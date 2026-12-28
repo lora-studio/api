@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { CellKey } from "../lib/aggregate.ts";
 import { recomputeAllMatrixCells, recomputeMatrixCell } from "../lib/aggregate.ts";
 import { isMaintainerRequest } from "../lib/auth.ts";
+import { recomputeAllDatasetMatrixCells } from "../lib/dataset-aggregate.ts";
 import type { AccelBackend, Engine, OsFamily } from "../schema/report.ts";
 import {
   engineSchema,
@@ -12,6 +13,7 @@ import {
   outcomeSchema,
   parseTrainingProfile,
 } from "../schema/report.ts";
+import { adminDatasetRoute } from "./admin-dataset.ts";
 
 export const adminRoute = new Hono();
 
@@ -469,9 +471,15 @@ adminRoute.post("/reports/bulk-delete", async (c) => {
 });
 
 adminRoute.post("/recompute", async (c) => {
-  const recomputedCells = await recomputeAllMatrixCells(env.DB);
+  const [recomputedCells, recomputedDatasetCells] = await Promise.all([
+    recomputeAllMatrixCells(env.DB),
+    recomputeAllDatasetMatrixCells(env.DB),
+  ]);
   return c.json({
     status: "ok",
     recomputed_cells: recomputedCells,
+    recomputed_dataset_cells: recomputedDatasetCells,
   });
 });
+
+adminRoute.route("/", adminDatasetRoute);

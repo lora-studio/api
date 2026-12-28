@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { adminRoute } from "./routes/admin.ts";
+import { datasetReportsRoute } from "./routes/dataset-reports.ts";
 import { healthRoute } from "./routes/health.ts";
 import { matrixRoute } from "./routes/matrix.ts";
 import { modelReportsRoute } from "./routes/model-reports.ts";
@@ -40,6 +41,9 @@ app.get("/", (c) =>
       "POST /api/v1/reports",
       "GET /api/v1/matrix",
       "GET /api/v1/models/:modelId/reports",
+      "POST /api/v1/dataset/reports",
+      "GET /api/v1/dataset/matrix",
+      "GET /api/v1/dataset/models/:modelId/reports",
       "GET /api/v1/stats",
     ],
     docs: "https://github.com/lora-studio/api",
@@ -48,6 +52,7 @@ app.get("/", (c) =>
 
 app.route("/api/v1", healthRoute);
 app.route("/api/v1", reportsRoute);
+app.route("/api/v1", datasetReportsRoute);
 app.route("/api/v1", matrixRoute);
 app.route("/api/v1", modelReportsRoute);
 app.route("/api/v1", statsRoute);

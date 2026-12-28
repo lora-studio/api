@@ -1,14 +1,15 @@
 import { z } from "zod";
 
-const MODEL_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
-const DEDUPE_KEY_RE = /^[a-f0-9]{32,64}$/;
-const VERSION_RE = /^[a-zA-Z0-9._+-]{1,40}$/;
+export const MODEL_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+export const DEDUPE_KEY_RE = /^[a-f0-9]{32,64}$/;
+export const VERSION_RE = /^[a-zA-Z0-9._+-]{1,40}$/;
 
 export const gpuVendorSchema = z.enum(["nvidia", "amd", "apple", "intel", "cpu"]);
-export const osFamilySchema = z.enum(["windows", "linux", "macos"]);
+export const osFamilySchema = z.enum(["windows", "linux", "wsl2", "macos"]);
 export const accelBackendSchema = z.enum(["cuda", "rocm", "mps", "mlx", "cpu"]);
 export const engineSchema = z.enum(["ai-toolkit", "mflux"]);
 export const modalitySchema = z.enum(["image", "video"]);
+export const runModeSchema = z.enum(["desktop", "headless", "remote"]);
 export const outcomeSchema = z.enum(["completed", "failed", "stopped"]);
 export const failureCodeSchema = z.enum([
   "cuda_oom",
@@ -18,6 +19,21 @@ export const failureCodeSchema = z.enum([
   "unknown",
 ]);
 export const vramTierSchema = z.enum(["cpu", "8gb", "12gb", "16gb", "24gb", "32gb_plus"]);
+
+export const hardwareInfoSchema = z
+  .object({
+    gpu_vendor: gpuVendorSchema,
+    gpu_name_raw: z.string().trim().min(1).max(160),
+    gpu_count: z.number().int().min(1).max(16),
+    vram_total_mb: z.number().int().min(0).max(2_097_152),
+    gpu_arch: z.string().trim().min(1).max(64).nullable().optional(),
+    compute_capability: z.string().trim().min(1).max(16).nullable().optional(),
+    supports_bf16: z.boolean(),
+    supports_fp8: z.boolean(),
+    ram_total_gb: z.number().int().min(1).max(4096),
+    cpu_arch: z.enum(["x86_64", "arm64", "other"]),
+  })
+  .strict();
 
 export const trainingProfileSchema = z
   .object({
@@ -43,7 +59,7 @@ export const hardwareReportV1Schema = z
     schema_version: z.literal(1),
     dedupe_key: z.string().regex(DEDUPE_KEY_RE),
     app_version: z.string().regex(VERSION_RE),
-    run_mode: z.enum(["desktop", "headless", "remote"]),
+    run_mode: runModeSchema,
     model_id: z
       .string()
       .regex(MODEL_ID_RE)
@@ -55,20 +71,7 @@ export const hardwareReportV1Schema = z
     preset_id: z.string().regex(MODEL_ID_RE).nullable().optional(),
     engine: engineSchema,
     engine_version: z.string().regex(VERSION_RE).nullable().optional(),
-    hardware: z
-      .object({
-        gpu_vendor: gpuVendorSchema,
-        gpu_name_raw: z.string().trim().min(1).max(160),
-        gpu_count: z.number().int().min(1).max(16),
-        vram_total_mb: z.number().int().min(0).max(2_097_152),
-        gpu_arch: z.string().trim().min(1).max(64).nullable().optional(),
-        compute_capability: z.string().trim().min(1).max(16).nullable().optional(),
-        supports_bf16: z.boolean(),
-        supports_fp8: z.boolean(),
-        ram_total_gb: z.number().int().min(1).max(4096),
-        cpu_arch: z.enum(["x86_64", "arm64", "other"]),
-      })
-      .strict(),
+    hardware: hardwareInfoSchema,
     system: z
       .object({
         os_family: osFamilySchema,
@@ -102,6 +105,15 @@ export const hardwareReportV1Schema = z
   .strict()
   .superRefine((data, ctx) => {
     const { outcome, failure_code: failureCode, steps_completed, steps_total } = data.result;
+
+    if (data.system.os_family === "windows" && data.system.accel_backend === "rocm") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["system", "accel_backend"],
+        message:
+          "Native Windows AMD ROCm is unsupported; use WSL2 (os_family='wsl2') or native Linux.",
+      });
+    }
 
     if (outcome === "completed") {
       const minCompleted = Math.min(20, steps_total);
