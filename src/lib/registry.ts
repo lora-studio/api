@@ -5,30 +5,70 @@ export class RegistryUnavailableError extends Error {
   }
 }
 
+export interface RegistryDatasetModel {
+  id: string;
+  tasks: Set<string>;
+  engines: Set<string>;
+}
+
+export interface RegistryCatalog {
+  modelIds: Set<string>;
+  datasetModels: Map<string, RegistryDatasetModel>;
+}
+
 interface RegistryIndexPayload {
   models?: Array<{ id?: unknown }>;
+  dataset_models?: Array<{ id?: unknown; tasks?: unknown; engines?: unknown }>;
 }
 
 const CACHE_TTL_SECONDS = 900;
 
-function extractModelIds(payload: unknown): Set<string> {
+function extractStringSet(raw: unknown): Set<string> {
+  const result = new Set<string>();
+  if (!Array.isArray(raw)) {
+    return result;
+  }
+  for (const item of raw) {
+    if (typeof item === "string" && item.trim()) {
+      result.add(item.trim());
+    }
+  }
+  return result;
+}
+
+function extractCatalog(payload: unknown): RegistryCatalog {
   if (typeof payload !== "object" || payload === null) {
     throw new RegistryUnavailableError("Registry index must be a JSON object.");
   }
-  const models = (payload as RegistryIndexPayload).models;
-  if (!Array.isArray(models)) {
+  const index = payload as RegistryIndexPayload;
+  if (!Array.isArray(index.models)) {
     throw new RegistryUnavailableError("Registry index is missing a models array.");
   }
-  const ids = new Set<string>();
-  for (const entry of models) {
+
+  const modelIds = new Set<string>();
+  for (const entry of index.models) {
     if (typeof entry === "object" && entry !== null && typeof entry.id === "string") {
-      ids.add(entry.id);
+      modelIds.add(entry.id);
     }
   }
-  return ids;
+
+  const datasetModels = new Map<string, RegistryDatasetModel>();
+  if (Array.isArray(index.dataset_models)) {
+    for (const entry of index.dataset_models) {
+      if (typeof entry === "object" && entry !== null && typeof entry.id === "string") {
+        datasetModels.set(entry.id, {
+          id: entry.id,
+          tasks: extractStringSet(entry.tasks),
+          engines: extractStringSet(entry.engines),
+        });
+      }
+    }
+  }
+
+  return { modelIds, datasetModels };
 }
 
-export async function getKnownModelIds(registryUrl: string): Promise<Set<string>> {
+export async function getRegistryCatalog(registryUrl: string): Promise<RegistryCatalog> {
   const cacheKey = new Request(registryUrl, { method: "GET" });
   const cache = caches.default;
 
@@ -36,7 +76,7 @@ export async function getKnownModelIds(registryUrl: string): Promise<Set<string>
     const cached = await cache.match(cacheKey);
     if (cached) {
       const data: unknown = await cached.json();
-      return extractModelIds(data);
+      return extractCatalog(data);
     }
   } catch (error) {
     console.warn("Registry cache read failed:", error);
@@ -69,7 +109,7 @@ export async function getKnownModelIds(registryUrl: string): Promise<Set<string>
     });
   }
 
-  const modelIds = extractModelIds(parsed);
+  const catalog = extractCatalog(parsed);
 
   try {
     const toCache = new Response(bodyText, {
@@ -83,5 +123,17 @@ export async function getKnownModelIds(registryUrl: string): Promise<Set<string>
     console.warn("Registry cache write failed:", error);
   }
 
-  return modelIds;
+  return catalog;
+}
+
+export async function getKnownModelIds(registryUrl: string): Promise<Set<string>> {
+  const catalog = await getRegistryCatalog(registryUrl);
+  return catalog.modelIds;
+}
+
+export async function getKnownDatasetModels(
+  registryUrl: string,
+): Promise<Map<string, RegistryDatasetModel>> {
+  const catalog = await getRegistryCatalog(registryUrl);
+  return catalog.datasetModels;
 }

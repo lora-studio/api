@@ -1,11 +1,18 @@
 import { applyD1Migrations, reset } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { DatasetHardwareReportV1 } from "../src/schema/dataset-report.ts";
 import type { HardwareReportV1 } from "../src/schema/report.ts";
 
 const MOCK_REGISTRY_RESPONSE = {
   schema_version: 1,
   models: [{ id: "flux-dev" }, { id: "sdxl" }, { id: "wan21-14b" }],
+  dataset_models: [
+    { id: "qwen25vl", tasks: ["autotag", "video_caption"], engines: ["transformers", "mlx-vlm"] },
+    { id: "florence2", tasks: ["autotag", "video_caption", "autocrop"], engines: ["transformers"] },
+    { id: "yolo_face", tasks: ["autocrop"], engines: ["onnxruntime"] },
+    { id: "realesrgan_x2", tasks: ["upscale"], engines: ["spandrel"] },
+  ],
 };
 
 function makeReport(overrides: Partial<HardwareReportV1> = {}): HardwareReportV1 {
@@ -79,6 +86,78 @@ function makeReport(overrides: Partial<HardwareReportV1> = {}): HardwareReportV1
 
 async function postReport(body: unknown, headers: Record<string, string> = {}): Promise<Response> {
   return exports.default.fetch("https://lora-studio-api.example/api/v1/reports", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+function makeDatasetReport(
+  overrides: Partial<DatasetHardwareReportV1> = {},
+): DatasetHardwareReportV1 {
+  const base: DatasetHardwareReportV1 = {
+    schema_version: 1,
+    dedupe_key: "e".repeat(64),
+    app_version: "1.11.0",
+    run_mode: "desktop",
+    task: "autotag",
+    model_id: "qwen25vl",
+    modality: "image",
+    engine: "transformers",
+    hardware: {
+      gpu_vendor: "amd",
+      gpu_name_raw: "AMD Radeon RX 7900 XTX",
+      gpu_count: 1,
+      vram_total_mb: 24_576,
+      gpu_arch: "gfx1100",
+      compute_capability: null,
+      supports_bf16: true,
+      supports_fp8: false,
+      ram_total_gb: 32,
+      cpu_arch: "x86_64",
+    },
+    system: {
+      os_family: "wsl2",
+      os_label: "Linux (WSL2)",
+      accel_backend: "rocm",
+      rocm_version: "6.3",
+      torch_version: "2.6.0+rocm6.3",
+      python_minor: "3.12",
+    },
+    profile: {
+      quantization: "4bit",
+      prompt_style: "detailed",
+    },
+    result: {
+      outcome: "completed",
+      failure_code: null,
+      items_processed: 12,
+      items_total: 12,
+      avg_items_per_sec: 1.5,
+      peak_vram_mb: 9200,
+      peak_ram_mb: 4800,
+      duration_sec: 8,
+    },
+  };
+
+  return {
+    ...base,
+    ...overrides,
+    hardware: { ...base.hardware, ...overrides.hardware },
+    system: { ...base.system, ...overrides.system },
+    profile: { ...base.profile, ...overrides.profile },
+    result: { ...base.result, ...overrides.result },
+  };
+}
+
+async function postDatasetReport(
+  body: unknown,
+  headers: Record<string, string> = {},
+): Promise<Response> {
+  return exports.default.fetch("https://lora-studio-api.example/api/v1/dataset/reports", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -455,5 +534,242 @@ describe("lora-studio-api", () => {
       await exports.default.fetch("https://lora-studio-api.example/api/v1/matrix")
     ).json<{ count: number }>();
     expect(matrixEmpty.count).toBe(0);
+  });
+
+  it("supports wsl2 os_family and rejects native windows + rocm", async () => {
+    const wslRes = await postReport(
+      makeReport({
+        dedupe_key: "7".repeat(64),
+        hardware: {
+          gpu_vendor: "amd",
+          gpu_name_raw: "AMD Radeon RX 7900 XTX",
+          gpu_count: 1,
+          vram_total_mb: 24_576,
+          gpu_arch: "gfx1100",
+          supports_bf16: true,
+          supports_fp8: false,
+          ram_total_gb: 32,
+          cpu_arch: "x86_64",
+        },
+        system: {
+          os_family: "wsl2",
+          os_label: "Linux (WSL2)",
+          accel_backend: "rocm",
+          rocm_version: "6.3",
+        },
+      }),
+    );
+    expect(wslRes.status).toBe(201);
+
+    const winRocmRes = await postReport(
+      makeReport({
+        dedupe_key: "8".repeat(64),
+        hardware: {
+          gpu_vendor: "amd",
+          gpu_name_raw: "AMD Radeon RX 7900 XTX",
+          gpu_count: 1,
+          vram_total_mb: 24_576,
+          gpu_arch: "gfx1100",
+          supports_bf16: true,
+          supports_fp8: false,
+          ram_total_gb: 32,
+          cpu_arch: "x86_64",
+        },
+        system: {
+          os_family: "windows",
+          os_label: "Windows 11",
+          accel_backend: "rocm",
+        },
+      }),
+    );
+    expect(winRocmRes.status).toBe(400);
+
+    const wslMatrix = await (
+      await exports.default.fetch("https://lora-studio-api.example/api/v1/matrix?os=wsl2")
+    ).json<{ count: number; cells: Array<{ os_family: string }> }>();
+    expect(wslMatrix.count).toBe(1);
+    expect(wslMatrix.cells[0]?.os_family).toBe("wsl2");
+
+    const linuxMatrix = await (
+      await exports.default.fetch("https://lora-studio-api.example/api/v1/matrix?os=linux")
+    ).json<{ count: number }>();
+    expect(linuxMatrix.count).toBe(0);
+
+    const stats = await (
+      await exports.default.fetch("https://lora-studio-api.example/api/v1/stats")
+    ).json<{ by_os: Record<string, number> }>();
+    expect(stats.by_os.wsl2).toBe(1);
+  });
+
+  it("accepts, validates, aggregates, and administers Dataset Studio reports", async () => {
+    const token = env.MAINTAINER_TOKEN ?? "test-token";
+
+    // Reject Windows + ROCm on dataset reports
+    const badWinRocm = await postDatasetReport(
+      makeDatasetReport({
+        dedupe_key: "a1".repeat(32),
+        system: { os_family: "windows", os_label: "Windows 11", accel_backend: "rocm" },
+      }),
+    );
+    expect(badWinRocm.status).toBe(400);
+
+    // Reject reserved model IDs
+    const badHeuristic = await postDatasetReport(
+      makeDatasetReport({ dedupe_key: "a2".repeat(32), model_id: "heuristic" }),
+    );
+    expect(badHeuristic.status).toBe(400);
+
+    // Reject unknown model / mismatched task / mismatched engine (422)
+    const unknownModel = await postDatasetReport(
+      makeDatasetReport({ dedupe_key: "a3".repeat(32), model_id: "not-in-registry" }),
+    );
+    expect(unknownModel.status).toBe(422);
+
+    const badTask = await postDatasetReport(
+      makeDatasetReport({ dedupe_key: "a4".repeat(32), task: "upscale", model_id: "qwen25vl" }),
+    );
+    expect(badTask.status).toBe(422);
+
+    const badEngine = await postDatasetReport(
+      makeDatasetReport({
+        dedupe_key: "a5".repeat(32),
+        task: "autotag",
+        model_id: "qwen25vl",
+        engine: "spandrel",
+      }),
+    );
+    expect(badEngine.status).toBe(422);
+
+    // Accept autotag pass + duplicate dedupe + OOM failure
+    const passReport = makeDatasetReport({ dedupe_key: "b1".repeat(32) });
+    const first = await postDatasetReport(passReport);
+    expect(first.status).toBe(201);
+    const firstJson = await first.json<{ id: string; gpu_slug: string; status: string }>();
+    expect(firstJson.status).toBe("accepted");
+    expect(firstJson.gpu_slug).toBe("amd-rx-7900-xtx-24gb");
+
+    const dup = await postDatasetReport(passReport);
+    expect(dup.status).toBe(200);
+    expect(await dup.json()).toEqual({ status: "duplicate" });
+
+    const oom = await postDatasetReport(
+      makeDatasetReport({
+        dedupe_key: "b2".repeat(32),
+        result: {
+          outcome: "failed",
+          failure_code: "cuda_oom",
+          items_processed: 0,
+          items_total: 12,
+        },
+      }),
+    );
+    expect(oom.status).toBe(201);
+    const oomJson = await oom.json<{ id: string }>();
+
+    // Accept autocrop + upscale + video_caption
+    const cropRes = await postDatasetReport(
+      makeDatasetReport({
+        dedupe_key: "b3".repeat(32),
+        task: "autocrop",
+        model_id: "yolo_face",
+        engine: "onnxruntime",
+        system: { os_family: "windows", os_label: "Windows 11", accel_backend: "cpu" },
+        profile: { aspect: "1:1", framing_preset: "headshot" },
+      }),
+    );
+    expect(cropRes.status).toBe(201);
+
+    const upRes = await postDatasetReport(
+      makeDatasetReport({
+        dedupe_key: "b4".repeat(32),
+        task: "upscale",
+        model_id: "realesrgan_x2",
+        engine: "spandrel",
+        profile: { scale: 2, tile_size: 512 },
+      }),
+    );
+    expect(upRes.status).toBe(201);
+
+    // Matrix filter returns tight for qwen25vl (1 pass + 1 OOM)
+    const matrix = await (
+      await exports.default.fetch(
+        "https://lora-studio-api.example/api/v1/dataset/matrix?task=autotag&os=wsl2",
+      )
+    ).json<{
+      count: number;
+      cells: Array<{ status: string; total_runs: number; pass_count: number; oom_count: number }>;
+    }>();
+    expect(matrix.count).toBe(1);
+    expect(matrix.cells[0]?.status).toBe("tight");
+    expect(matrix.cells[0]?.total_runs).toBe(2);
+    expect(matrix.cells[0]?.pass_count).toBe(1);
+    expect(matrix.cells[0]?.oom_count).toBe(1);
+
+    // Model reports drill-down
+    const modelReports = await (
+      await exports.default.fetch(
+        "https://lora-studio-api.example/api/v1/dataset/models/qwen25vl/reports?outcome=failed",
+      )
+    ).json<{ total: number; reports: Array<{ failure_code: string }> }>();
+    expect(modelReports.total).toBe(1);
+    expect(modelReports.reports[0]?.failure_code).toBe("cuda_oom");
+
+    // Stats include dataset breakdown
+    const stats = await (
+      await exports.default.fetch("https://lora-studio-api.example/api/v1/stats")
+    ).json<{
+      dataset: {
+        total_reports: number;
+        by_task: Record<string, number>;
+        by_os: Record<string, number>;
+      };
+    }>();
+    expect(stats.dataset.total_reports).toBe(4);
+    expect(stats.dataset.by_task.autotag).toBe(2);
+    expect(stats.dataset.by_task.autocrop).toBe(1);
+    expect(stats.dataset.by_task.upscale).toBe(1);
+    expect(stats.dataset.by_os.wsl2).toBe(3);
+
+    // Admin list, verify, delete, recompute
+    const adminList = await (
+      await exports.default.fetch(
+        "https://lora-studio-api.example/api/v1/admin/dataset-reports?task=autotag&q=cuda_oom",
+        { headers: { "X-Maintainer-Token": token } },
+      )
+    ).json<{ total: number; reports: Array<{ id: string }> }>();
+    expect(adminList.total).toBe(1);
+    expect(adminList.reports[0]?.id).toBe(oomJson.id);
+
+    const patchRes = await exports.default.fetch(
+      `https://lora-studio-api.example/api/v1/admin/dataset-reports/${firstJson.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-Maintainer-Token": token },
+        body: JSON.stringify({ verified: true }),
+      },
+    );
+    expect(patchRes.status).toBe(200);
+
+    const delRes = await exports.default.fetch(
+      `https://lora-studio-api.example/api/v1/admin/dataset-reports/${oomJson.id}`,
+      { method: "DELETE", headers: { "X-Maintainer-Token": token } },
+    );
+    expect(delRes.status).toBe(200);
+
+    const matrixAfter = await (
+      await exports.default.fetch(
+        "https://lora-studio-api.example/api/v1/dataset/matrix?task=autotag&verified_only=true",
+      )
+    ).json<{ count: number; cells: Array<{ status: string }> }>();
+    expect(matrixAfter.count).toBe(1);
+    expect(matrixAfter.cells[0]?.status).toBe("verified");
+
+    const recompute = await (
+      await exports.default.fetch("https://lora-studio-api.example/api/v1/admin/recompute", {
+        method: "POST",
+        headers: { "X-Maintainer-Token": token },
+      })
+    ).json<{ recomputed_dataset_cells: number }>();
+    expect(recompute.recomputed_dataset_cells).toBe(3);
   });
 });
